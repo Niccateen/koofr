@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""
+Koofr File Downloader - Windows Edition
+Single link download with Windows-optimized file handling
+"""
+
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+import os
+import urllib.parse
+import urllib.request
+import json
+import threading
+
+
+KOOFR_SHORT_HOST = "https://k00.fr"
+KOOFR_HOST = "https://app.koofr.net"
+KOOFR_LINKS = f"{KOOFR_HOST}/links/"
+
+
+class KoofrDownloaderWindows:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Koofr Downloader - Windows")
+        self.root.geometry("600x450")
+        self.root.resizable(True, True)
+        
+        self.output_folder = os.path.expanduser("~\\Downloads")
+        self.downloading = False
+        
+        self.setup_ui()
+    
+    def setup_ui(self):
+        # Title
+        title_label = tk.Label(
+            self.root, 
+            text="Koofr File Downloader", 
+            font=("Segoe UI", 18, "bold"),
+            pady=15,
+            fg="#2c3e50"
+        )
+        title_label.pack()
+        
+        # Main frame with padding
+        main_frame = tk.Frame(self.root, padx=20, pady=10)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Output folder selection
+        tk.Label(
+            main_frame, 
+            text="Download Folder:", 
+            font=("Segoe UI", 10, "bold")
+        ).pack(anchor=tk.W, pady=(0, 5))
+        
+        folder_frame = tk.Frame(main_frame)
+        folder_frame.pack(fill=tk.X, pady=(0, 15))
+        
+        self.folder_entry = tk.Entry(
+            folder_frame, 
+            font=("Segoe UI", 10),
+            relief=tk.SOLID,
+            borderwidth=1
+        )
+        self.folder_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
+        self.folder_entry.insert(0, self.output_folder)
+        
+        browse_btn = tk.Button(
+            folder_frame, 
+            text="Browse", 
+            command=self.browse_folder,
+            font=("Segoe UI", 10),
+            width=12,
+            relief=tk.RAISED
+        )
+        browse_btn.pack(side=tk.RIGHT)
+        
+        # Koofr link input
+        tk.Label(
+            main_frame, 
+            text="Koofr Link:", 
+            font=("Segoe UI", 10, "bold")
+        ).pack(anchor=tk.W, pady=(0, 5))
+        
+        self.link_entry = tk.Entry(
+            main_frame, 
+            font=("Segoe UI", 10),
+            relief=tk.SOLID,
+            borderwidth=1
+        )
+        self.link_entry.pack(fill=tk.X, pady=(0, 10))
+        self.link_entry.bind('<Return>', lambda e: self.start_download())
+        
+        # Optional prefix
+        tk.Label(
+            main_frame, 
+            text="Filename Prefix (optional):", 
+            font=("Segoe UI", 10, "bold")
+        ).pack(anchor=tk.W, pady=(0, 5))
+        
+        self.prefix_entry = tk.Entry(
+            main_frame, 
+            font=("Segoe UI", 10),
+            relief=tk.SOLID,
+            borderwidth=1
+        )
+        self.prefix_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Overwrite checkbox
+        self.overwrite_var = tk.BooleanVar(value=False)
+        overwrite_cb = tk.Checkbutton(
+            main_frame,
+            text="Overwrite existing files",
+            variable=self.overwrite_var,
+            font=("Segoe UI", 10)
+        )
+        overwrite_cb.pack(anchor=tk.W, pady=(0, 15))
+        
+        # Download button
+        self.download_btn = tk.Button(
+            main_frame,
+            text="Download",
+            command=self.start_download,
+            font=("Segoe UI", 12, "bold"),
+            bg="#3498db",
+            fg="white",
+            relief=tk.RAISED,
+            height=2,
+            cursor="hand2"
+        )
+        self.download_btn.pack(fill=tk.X, pady=(0, 15))
+        
+        # Progress bar
+        self.progress = ttk.Progressbar(
+            main_frame, 
+            mode='indeterminate',
+            length=300
+        )
+        self.progress.pack(fill=tk.X, pady=(0, 10))
+        
+        # Status label
+        self.status_label = tk.Label(
+            main_frame,
+            text="Ready to download",
+            font=("Segoe UI", 10),
+            fg="#27ae60"
+        )
+        self.status_label.pack(pady=(0, 10))
+        
+        # Log area
+        log_label = tk.Label(
+            main_frame, 
+            text="Log:", 
+            font=("Segoe UI", 10, "bold")
+        )
+        log_label.pack(anchor=tk.W, pady=(0, 5))
+        
+        log_frame = tk.Frame(main_frame)
+        log_frame.pack(fill=tk.BOTH, expand=True)
+        
+        scrollbar = tk.Scrollbar(log_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        self.log_text = tk.Text(
+            log_frame,
+            height=8,
+            font=("Consolas", 9),
+            wrap=tk.WORD,
+            bg="#f8f9fa",
+            relief=tk.SOLID,
+            borderwidth=1,
+            yscrollcommand=scrollbar.set
+        )
+        self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=self.log_text.yview)
+    
+    def browse_folder(self):
+        folder = filedialog.askdirectory(initialdir=self.output_folder)
+        if folder:
+            self.output_folder = folder
+            self.folder_entry.delete(0, tk.END)
+            self.folder_entry.insert(0, folder)
+    
+    def log(self, message):
+        def _log():
+            self.log_text.insert(tk.END, message + "\n")
+            self.log_text.see(tk.END)
+        self.root.after(0, _log)
+    
+    def update_status(self, text, color="#3498db"):
+        def _update():
+            self.status_label.config(text=text, fg=color)
+        self.root.after(0, _update)
+    
+    def sanitize_filename(self, filename):
+        """Replace invalid Windows filename characters with fullwidth versions"""
+        invalid_chars = {
+            '<': '＜', '>': '＞', '?': '？', ':': '：',
+            '*': '＊', '"': '"', '|': '｜', '/': '／', '\\': '￥'
+        }
+        sanitized = filename.strip()
+        for char, replacement in invalid_chars.items():
+            sanitized = sanitized.replace(char, replacement)
+        return sanitized
+    
+    def expand_short_link(self, uri):
+        """Expand k00.fr short links to full URLs"""
+        try:
+            req = urllib.request.Request(uri, method='HEAD')
+            req.add_header('User-Agent', 'Mozilla/5.0')
+            
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    return None
+            
+            opener = urllib.request.build_opener(NoRedirect)
+            opener.open(req)
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308):
+                location = e.headers.get('Location')
+                if location:
+                    if location == f"{KOOFR_LINKS}notfound":
+                        raise Exception(f"{uri} is unlinked or not found")
+                    self.log(f"URL Redirect: {uri} => {location}")
+                    return location
+            raise
+        return uri
+    
+    def get_bundle_info(self, link_id):
+        """Get filename from Koofr API"""
+        api_url = f"{KOOFR_HOST}/api/v2/public/links/{link_id}/bundle?path=%2F&password="
+        
+        req = urllib.request.Request(api_url)
+        req.add_header('User-Agent', 'Mozilla/5.0')
+        
+        with urllib.request.urlopen(req) as response:
+            data = json.loads(response.read().decode('utf-8'))
+            filename = data.get('file', {}).get('name')
+            
+            if not filename:
+                raise Exception("Could not retrieve file name from API")
+            
+            return f"{filename}.zip"
+    
+    def download_file(self, url, output_path, referer):
+        """Download file with progress tracking"""
+        self.log(f"Downloading: {os.path.basename(output_path)}")
+        
+        os.makedirs(os.path.dirname(output_path) or '.', exist_ok=True)
+        
+        req = urllib.request.Request(url)
+        req.add_header('Referer', referer)
+        req.add_header('User-Agent', 'Mozilla/5.0')
+        
+        with urllib.request.urlopen(req) as response:
+            total_size = int(response.headers.get('content-length', 0))
+            downloaded = 0
+            
+            with open(output_path, 'wb') as f:
+                while True:
+                    chunk = response.read(8192)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    downloaded += len(chunk)
+                    
+                    if total_size > 0:
+                        percent = int((downloaded / total_size) * 100)
+                        self.update_status(f"Downloading: {percent}%", "#3498db")
+        
+        self.log(f"✓ Download complete: {os.path.basename(output_path)}")
+        return True
+    
+    def download_thread(self):
+        """Background download thread"""
+        try:
+            # Get input values
+            uri = self.link_entry.get().strip()
+            output_folder = self.folder_entry.get().strip()
+            prefix = self.prefix_entry.get().strip()
+            overwrite = self.overwrite_var.get()
+            
+            if not uri:
+                raise Exception("Please enter a Koofr link")
+            
+            if not output_folder:
+                raise Exception("Please select an output folder")
+            
+            self.log("=" * 50)
+            self.log(f"Starting download from: {uri}")
+            
+            # Handle short links
+            if KOOFR_SHORT_HOST in uri.lower():
+                uri = self.expand_short_link(uri)
+            
+            # Validate Koofr link
+            if not uri.lower().startswith(KOOFR_LINKS.lower()):
+                raise Exception(f"Not a valid Koofr link")
+            
+            # Extract link ID
+            link_id = uri[len(KOOFR_LINKS):]
+            if not link_id:
+                raise Exception("Could not parse link ID")
+            
+            # Get filename
+            filename = self.get_bundle_info(link_id)
+            self.log(f"File name: {filename}")
+            
+            # Build download URL
+            encoded_filename = urllib.parse.quote(filename)
+            download_url = f"{KOOFR_HOST}/content/links/{link_id}/files/get/{encoded_filename}?path=%2F&force"
+            
+            # Prepare output path
+            safe_filename = self.sanitize_filename(prefix + filename)
+            output_path = os.path.join(output_folder, safe_filename)
+            
+            # Check if file exists
+            if not overwrite and os.path.exists(output_path):
+                self.log(f"File already exists: {safe_filename}")
+                self.log("Download skipped (uncheck 'Overwrite' to replace)")
+                self.update_status("File already exists", "#e67e22")
+                return
+            
+            # Download
+            self.download_file(download_url, output_path, uri)
+            
+            self.log("=" * 50)
+            self.update_status("Download complete!", "#27ae60")
+            
+        except Exception as e:
+            self.log(f"ERROR: {str(e)}")
+            self.update_status(f"Error: {str(e)}", "#e74c3c")
+        
+        finally:
+            def _finish():
+                self.downloading = False
+                self.download_btn.config(state=tk.NORMAL, text="Download")
+                self.progress.stop()
+            self.root.after(0, _finish)
+    
+    def start_download(self):
+        if self.downloading:
+            return
+        
+        self.downloading = True
+        self.download_btn.config(state=tk.DISABLED, text="Downloading...")
+        self.log_text.delete(1.0, tk.END)
+        self.progress.start(10)
+        self.update_status("Preparing download...", "#3498db")
+        
+        thread = threading.Thread(target=self.download_thread, daemon=True)
+        thread.start()
+
+
+def main():
+    root = tk.Tk()
+    app = KoofrDownloaderWindows(root)
+    root.mainloop()
+
+
+if __name__ == '__main__':
+    main()
